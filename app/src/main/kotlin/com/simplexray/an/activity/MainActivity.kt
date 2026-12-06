@@ -21,6 +21,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.lifecycleScope
 import com.simplexray.an.common.ThemeMode
+import com.simplexray.an.service.WifiVpnMonitorService
 import com.simplexray.an.ui.navigation.AppNavHost
 import com.simplexray.an.viewmodel.MainViewModel
 import com.simplexray.an.viewmodel.MainViewModelFactory
@@ -95,6 +96,11 @@ class MainActivity : ComponentActivity() {
         ) {
             mainViewModel.requestServiceAutoStart()
         }
+    }
+
+    override fun onPostResume() {
+        super.onPostResume()
+        WifiVpnMonitorService.sync(this)
     }
 
     override fun onDestroy() {

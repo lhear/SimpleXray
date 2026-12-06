@@ -341,6 +341,8 @@ fun SettingsScreen(
 
         PreferenceCategoryTitle(stringResource(R.string.vpn_interface))
 
+        TrustedWifiSettings(vpnDisabled = vpnDisabled)
+
         ListItem(
             modifier = Modifier.clickable {
                 mainViewModel.navigateToAppList()
