@@ -24,6 +24,7 @@ import com.simplexray.an.common.ConfigUtils
 import com.simplexray.an.common.ConfigUtils.extractPortsFromJson
 import com.simplexray.an.data.source.LogFileManager
 import com.simplexray.an.prefs.Preferences
+import com.simplexray.an.prefs.WifiVpnSettings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -82,6 +83,7 @@ class TProxyService : VpnService() {
     @Volatile
     private var xrayProcess: Process? = null
     private var tunFd: ParcelFileDescriptor? = null
+    private var foregroundNotificationStarted = false
 
     @Volatile
     private var reloadingRequested = false
@@ -92,9 +94,22 @@ class TProxyService : VpnService() {
         Log.d(TAG, "TProxyService created.")
     }
 
-    override fun onStartCommand(intent: Intent, flags: Int, startId: Int): Int {
-        val action = intent.action
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val action = intent?.action
         when (action) {
+            ACTION_CONNECT_FROM_WIFI -> {
+                connectFromWifi()
+                return START_NOT_STICKY
+            }
+
+            ACTION_DISCONNECT_FROM_WIFI -> {
+                if (isAlwaysOn || Preferences(this).disableVpn || !WifiVpnSettings.isEnabled(this)) {
+                    return START_STICKY
+                }
+                stopXray()
+                return START_NOT_STICKY
+            }
+
             ACTION_DISCONNECT -> {
                 stopXray()
                 return START_NOT_STICKY
@@ -129,9 +144,7 @@ class TProxyService : VpnService() {
                     successIntent.setPackage(application.packageName)
                     sendBroadcast(successIntent)
 
-                    @Suppress("SameParameterValue") val channelName = "nosocks"
-                    initNotificationChannel(channelName)
-                    createNotification(channelName)
+                    showForegroundNotification("nosocks")
 
                 } else {
                     startXray()
@@ -163,6 +176,28 @@ class TProxyService : VpnService() {
     override fun onRevoke() {
         stopXray()
         super.onRevoke()
+    }
+
+    private fun connectFromWifi() {
+        // The monitor starts this service from the background. Promote it before TUN setup.
+        showForegroundNotification("socks5")
+        if (tunFd != null) return
+
+        val prefs = Preferences(this)
+        if (!WifiVpnSettings.isEnabled(this) || prefs.disableVpn ||
+            prefs.selectedConfigPath?.let { File(it).isFile } != true || VpnService.prepare(this) != null
+        ) {
+            stopXray()
+            return
+        }
+
+        try {
+            logFileManager.clearLogs()
+            startXray()
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "Wi-Fi automation could not start the VPN.", e)
+            stopXray()
+        }
     }
 
     private fun startXray() {
@@ -292,9 +327,7 @@ class TProxyService : VpnService() {
         val successIntent = Intent(ACTION_START)
         successIntent.setPackage(application.packageName)
         sendBroadcast(successIntent)
-        @Suppress("SameParameterValue") val channelName = "socks5"
-        initNotificationChannel(channelName)
-        createNotification(channelName)
+        showForegroundNotification("socks5")
     }
 
     private fun getVpnBuilder(prefs: Preferences): Builder = Builder().apply {
@@ -347,14 +380,15 @@ class TProxyService : VpnService() {
             } finally {
                 tunFd = null
             }
-            stopForeground(Service.STOP_FOREGROUND_REMOVE)
             TProxyStopService()
         }
+        if (foregroundNotificationStarted) stopForeground(Service.STOP_FOREGROUND_REMOVE)
         exit()
     }
 
-    @Suppress("SameParameterValue")
-    private fun createNotification(channelName: String) {
+    private fun showForegroundNotification(channelName: String) {
+        if (foregroundNotificationStarted) return
+        initNotificationChannel(channelName)
         val i = Intent(this, MainActivity::class.java)
         val pi = PendingIntent.getActivity(
             this, 0, i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
@@ -367,6 +401,7 @@ class TProxyService : VpnService() {
         } else {
             startForeground(1, notify, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         }
+        foregroundNotificationStarted = true
     }
 
     private fun exit() {
@@ -387,6 +422,8 @@ class TProxyService : VpnService() {
     companion object {
         const val ACTION_CONNECT: String = "com.simplexray.an.CONNECT"
         const val ACTION_DISCONNECT: String = "com.simplexray.an.DISCONNECT"
+        internal const val ACTION_CONNECT_FROM_WIFI = "com.simplexray.an.CONNECT_FROM_WIFI"
+        internal const val ACTION_DISCONNECT_FROM_WIFI = "com.simplexray.an.DISCONNECT_FROM_WIFI"
         const val ACTION_START: String = "com.simplexray.an.START"
         const val ACTION_STOP: String = "com.simplexray.an.STOP"
         const val ACTION_LOG_UPDATE: String = "com.simplexray.an.LOG_UPDATE"

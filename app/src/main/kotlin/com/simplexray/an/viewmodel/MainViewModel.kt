@@ -25,7 +25,9 @@ import com.simplexray.an.common.ROUTE_CONFIG_EDIT
 import com.simplexray.an.common.ThemeMode
 import com.simplexray.an.data.source.FileManager
 import com.simplexray.an.prefs.Preferences
+import com.simplexray.an.prefs.WifiVpnSettings
 import com.simplexray.an.service.TProxyService
+import com.simplexray.an.service.WifiVpnMonitorService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -579,6 +581,7 @@ class MainViewModel(application: Application) :
         _settingsState.value = _settingsState.value.copy(
             switches = _settingsState.value.switches.copy(disableVpn = enabled)
         )
+        if (WifiVpnSettings.isEnabled(application)) WifiVpnMonitorService.sync(application)
     }
 
     fun setTheme(mode: ThemeMode) {
@@ -648,6 +651,7 @@ class MainViewModel(application: Application) :
 
         // Check the saved choice after initialization; manual starts ignore this setting.
         if (!prefs.autoStartOnLaunch) return
+        if (!prefs.disableVpn && WifiVpnSettings.isEnabled(application)) return
 
         // An empty installation stays available for importing its first config.
         if (_selectedConfigFile.value?.isFile != true) return
@@ -787,14 +791,18 @@ class MainViewModel(application: Application) :
                 fileToSelect = newOrder.firstOrNull()
             }
 
-            _selectedConfigFile.value = fileToSelect
-            prefs.selectedConfigPath = fileToSelect?.absolutePath
+            updateSelectedConfigFile(fileToSelect)
         }
     }
 
     fun updateSelectedConfigFile(file: File?) {
         _selectedConfigFile.value = file
-        prefs.selectedConfigPath = file?.absolutePath
+        val selectedPath = file?.absolutePath
+        if (prefs.selectedConfigPath == selectedPath) return
+        prefs.selectedConfigPath = selectedPath
+        if (file != null && WifiVpnSettings.isEnabled(application)) {
+            WifiVpnMonitorService.sync(application)
+        }
     }
 
     fun updateConnectivityTestTarget(target: String) {
