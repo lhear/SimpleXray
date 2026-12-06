@@ -128,7 +128,7 @@ jobs:
           fi
           printf 'version=%s\n' "$go_version" >> "$GITHUB_OUTPUT"
 
-      - name: Match app version to Xray and increment versionCode
+      - name: Set the calendar app version and increment versionCode
         if: steps.xray.outputs.changed == 'true'
         id: app
         shell: bash
@@ -140,7 +140,10 @@ jobs:
           python3 - <<'PY'
           import os
           import re
+          import subprocess
+          from datetime import datetime
           from pathlib import Path
+          from zoneinfo import ZoneInfo
 
           path = Path('version.properties')
           text = path.read_text()
@@ -152,10 +155,21 @@ jobs:
               return matches[0].strip()
 
           code = str(int(value('APP_VERSION_CODE')) + 1)
-          name = os.environ['XRAY_TAG'].removeprefix('v')
-          if not re.fullmatch(r'\d+\.\d+\.\d+', name):
-              raise SystemExit('Xray version must be a dotted numeric version')
+          day = datetime.now(ZoneInfo('Asia/Shanghai')).strftime('%y.%m.%d')
+          tags = subprocess.check_output(
+              ['git', 'tag', '--list', f'v{day}', f'v{day}.*'], text=True
+          ).splitlines()
+          used_names = [tag.removeprefix('v') for tag in tags]
+          used_names.append(value('APP_VERSION_NAME'))
+          same_day = re.compile(rf'{re.escape(day)}(?:\.(\d+))?')
+          revisions = []
+          for used_name in used_names:
+              match = same_day.fullmatch(used_name)
+              if match:
+                  revisions.append(int(match[1] or '0'))
+          name = f'{day}.{max(revisions) + 1}' if revisions else day
           updates = {
+              'APP_VERSION_NAME': name,
               'XRAY_CORE_VERSION': os.environ['XRAY_TAG'],
               'GO_VERSION': os.environ['GO_VERSION'],
               'APP_VERSION_CODE': code,
@@ -168,7 +182,8 @@ jobs:
               output.write(f'version={name}\n')
           PY
           git add version.properties
-          git commit -m "chore: update Xray-core and app version to $XRAY_TAG"
+          app_version=$(sed -n 's/^APP_VERSION_NAME=//p' version.properties)
+          git commit -m "chore: release app v$app_version with Xray-core $XRAY_TAG"
           git push origin HEAD:main
           printf 'commit=%s\n' "$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
@@ -190,7 +205,7 @@ jobs:
             printf '\n### Bundled HEV\n\n- Version: **%s**\n- Commit: `%s`\n' "$HEV_VERSION" "$HEV_COMMIT"
             printf '\n### Build toolchain\n\n- Android NDK: **%s**\n' "$NDK_VERSION"
           } > "$notes_file"
-          gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --target "$RELEASE_COMMIT" --title "$RELEASE_TAG" --notes-file "$notes_file"
+          gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --target "$RELEASE_COMMIT" --title "$RELEASE_TAG" --notes-file "$notes_file" --latest
 
       - name: No Xray release required
         if: steps.xray.outputs.changed != 'true'
